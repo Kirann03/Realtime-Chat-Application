@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Realtime Chat</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        #messages { height: 450px; overflow-y: auto; }
+        #users { height: 450px; overflow-y: auto; }
+
+        .avatar {
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            color:white;
+            font-weight:bold;
+        }
+
+        .bubble-me {
+            background-color: #007bff;
+            color: white;
+            padding: 10px 14px;
+            border-radius: 16px;
+            border-bottom-right-radius: 0;
+            max-width: 100%;
+            word-wrap: break-word;
+        }
+
+        .bubble-other {
+            background-color: #e9ecef;
+            color: black;
+            padding: 10px 14px;
+            border-radius: 16px;
+            border-bottom-left-radius: 0;
+            max-width: 100%;
+            word-wrap: break-word;
+        }
+    </style>
+</head>
+
+<body class="bg-light">
+
+<nav class="navbar navbar-dark bg-dark">
+    <div class="container-fluid">
+        <span class="navbar-brand">Realtime Chat</span>
+        <span class="text-white" th:text="${username}"></span>
+        <a href="/logout" class="btn btn-danger btn-sm">Logout</a>
+    </div>
+</nav>
+
+<div class="container py-3">
+    <div class="row">
+
+        <!-- Chat window -->
+        <div class="col-md-9">
+            <ul id="messages" class="list-group mb-2"></ul>
+            <p id="typing" class="text-muted px-2"></p>
+
+            <div class="input-group">
+                <input id="msg" class="form-control" placeholder="Type a message" oninput="typing()">
+                <button class="btn btn-primary" onclick="send()">Send</button>
+            </div>
+        </div>
+
+        <!-- Online users -->
+        <div class="col-md-3">
+            <h5>Online Users</h5>
+            <ul id="users" class="list-group"></ul>
+        </div>
+
+    </div>
+</div>
+
+
+<!-- Required Scripts -->
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stompjs/lib/stomp.min.js"></script>
+
+<script>
+    const username = `[[${username}]]`;
+
+    const socket = new SockJS('/ws');
+    const stomp = Stomp.over(socket);
+
+    stomp.connect({}, () => {
+
+        // receive public messages
+        stomp.subscribe('/topic/public', (msg) => {
+            appendMessage(JSON.parse(msg.body));
+        });
+
+        // online users list
+        stomp.subscribe('/topic/users', (msg) => {
+            const list = JSON.parse(msg.body);
+            const usersList = document.getElementById("users");
+            usersList.innerHTML = "";
+            list.forEach(u => usersList.innerHTML += `<li class="list-group-item">${u}</li>`);
+        });
+
+        // typing indicator
+        stomp.subscribe('/topic/typing', (msg) => {
+            const data = JSON.parse(msg.body);
+            document.getElementById("typing").innerText =
+                data.typing ? `${data.sender} is typing...` : "";
+        });
+    });
+
+    function send() {
+        const text = document.getElementById("msg").value;
+        if (!text.trim()) return;
+
+        stomp.send("/app/chat.send", {}, JSON.stringify({
+            sender: username,
+            content: text
+        }));
+
+        stomp.send("/app/chat.typing", {}, JSON.stringify({
+            sender: username, typing: false
+        }));
+
+        document.getElementById("msg").value = "";
+    }
+
+    let typingTimeout;
+    function typing() {
+        stomp.send("/app/chat.typing", {}, JSON.stringify({
+            sender: username, typing: true
+        }));
+
+        clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => {
+            stomp.send("/app/chat.typing", {}, JSON.stringify({
+                sender: username, typing: false
+            }));
+        }, 1000);
+    }
+
+    function appendMessage(data) {
+        const messages = document.getElementById("messages");
+        const avatarColor = stringColor(data.sender);
+        const isMe = (data.sender === username);
+
+        // if backend ever sends data.timestamp, use it; else use client time
+        const dateObj = data.timestamp ? new Date(data.timestamp) : new Date();
+        const timeStr = formatTime(dateObj);
+
+        const messageHTML = `
+            <li class="list-group-item border-0 p-1">
+                <div class="d-flex ${isMe ? "justify-content-end" : "justify-content-start"}">
+                    <div class="d-flex align-items-start ${isMe ? "flex-row-reverse" : "flex-row"}" style="max-width:80%;">
+                        <div class="avatar ms-2 me-2" style="background:${avatarColor};">
+                            ${data.sender.charAt(0).toUpperCase()}
+                        </div>
+                        <div class="${isMe ? "bubble-me" : "bubble-other"}">
+                            <div><b>${isMe ? "You" : data.sender}:</b> ${data.content}</div>
+                            <div class="small text-end mt-1 opacity-75">${timeStr}</div>
+                        </div>
+                    </div>
+                </div>
+            </li>
+        `;
+
+        messages.innerHTML += messageHTML;
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function stringColor(str) {
+        let hash = 0;
+        for (let i = 0; i < str.length; i++) {
+            hash = str.charCodeAt(i) + ((hash << 5) - hash);
+        }
+        let color = "#";
+        for (let i = 0; i < 3; i++) {
+            const value = (hash >> (i * 8)) & 255;
+            color += ("00" + value.toString(16)).slice(-2);
+        }
+        return color;
+    }
+
+    function formatTime(date) {
+        let h = date.getHours();
+        let m = date.getMinutes();
+        if (h < 10) h = "0" + h;
+        if (m < 10) m = "0" + m;
+        return h + ":" + m;
+    }
+</script>
+
+</body>
+</html>
